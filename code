@@ -1,0 +1,221 @@
+# PROJETO INTEGRADOR - LABORATÓRIO DE PROGRAMAÇÃO
+# Aplicativo "ScaleFinder"
+#
+# Aluno: Kenji Yto da Fonseca
+#
+# Este script cria uma interface gráfica (GUI) com Tkinter para
+# analisar notas musicais (vindas do clipboard ou digitadas)
+# e descobrir em quais escalas musicais elas se encaixam.
+
+import tkinter as tk
+from tkinter import messagebox
+import re # 're' é a biblioteca de Expressões Regulares (Regex), usei pra achar as notas
+
+# --- PARTE 1: LÓGICA DE TEORIA MUSICAL ---
+
+# Dicionário pra converter as notas (string) em números (int 0-11)
+# Isso facilita MUITO a matemática!
+# Ex: C = 0, C# = 1, D = 2 ... B = 11
+NOTAS_PARA_INT = {
+    'C': 0, 'B#': 0,  # B# é C
+    'C#': 1, 'Db': 1,
+    'D': 2,
+    'D#': 3, 'Eb': 3,
+    'E': 4, 'Fb': 4,  # Fb é E
+    'F': 5, 'E#': 5,  # E# é F
+    'F#': 6, 'Gb': 6,
+    'G': 7,
+    'G#': 8, 'Ab': 8,
+    'A': 9,
+    'A#': 10, 'Bb': 10,
+    'B': 11, 'Cb': 11 # Cb é B
+}
+
+# Lista pra fazer o inverso (número -> nota). Usado pra mostrar o resultado
+INT_PARA_NOTAS = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']
+
+# O "banco de dados" das escalas.
+# Usei 'sets' (conjuntos) pq a ordem das notas não importa,
+# e a verificação (se a nota 'está contida' na escala) é muito rápida.
+# Os números são os intervalos em semitons (ex: Maior = Tônica(0), 2ªM(2), 3ªM(4), 4ªJ(5), etc.)
+ESCALAS = {
+    'Maior (Jônio)': {0, 2, 4, 5, 7, 9, 11},
+    'Menor Natural (Eólio)': {0, 2, 3, 5, 7, 8, 10},
+    'Menor Harmônica': {0, 2, 3, 5, 7, 8, 11},
+    'Menor Melódica': {0, 2, 3, 5, 7, 9, 11},
+    'Dórico': {0, 2, 3, 5, 7, 9, 10},
+    'Frígio': {0, 1, 3, 5, 7, 8, 10},
+    'Lídio': {0, 2, 4, 6, 7, 9, 11},
+    'Mixolídio': {0, 2, 4, 5, 7, 9, 10},
+    'Lócrio': {0, 1, 3, 5, 6, 8, 10},
+    'Pentatônica Maior': {0, 2, 4, 7, 9},
+    'Pentatônica Menor': {0, 3, 5, 7, 10}
+}
+
+def encontrar_notas_no_texto(texto):
+    """
+    Esta função usa regex para "varrer" o texto e achar
+    qualquer coisa que pareça uma nota (ex: C, F#, Bb).
+    O texto pode vir sujo (XML do Ableton, etc), por isso o regex.
+    """
+    
+    # Regex: ([A-G]) = Acha uma letra de A a G
+    #        [#b]?   = Acha um '#' ou 'b' (opcional, por isso o '?')
+    # Tive que pesquisar um pouco pra chegar nesse regex, mas funciona bem.
+    padrao_regex = r"([A-G][#b]?)"
+    
+    # re.findall() retorna uma lista com todas as notas encontradas
+    matches = re.findall(padrao_regex, texto)
+    
+    # Usei um 'set' (conjunto) de novo pra evitar notas duplicadas
+    # (ex: se o usuário tocou C várias vezes, só precisamos de um C)
+    notas_encontradas_int = set()
+    for nota_str in matches:
+        # Normaliza (ex: 'c#' vira 'C#')
+        nota_chave = nota_str.capitalize() 
+        if nota_chave in NOTAS_PARA_INT:
+            # Converte pra número e adiciona no conjunto
+            notas_encontradas_int.add(NOTAS_PARA_INT[nota_chave])
+            
+    return notas_encontradas_int
+
+def identificar_escala(notas_usuario):
+    """
+    Esta é a função principal (o "cérebro" do app). 
+    Ela testa todas as escalas do nosso banco de dados
+    contra as notas que o usuário colocou.
+    """
+    matches_possiveis = []
+
+    if not notas_usuario:
+        return [] # Se não achou nota, retorna lista vazia
+
+    # Loop 1: Testa todas as 12 tônicas (C, C#, D...)
+    for tonica_int in range(12):
+        tonica_nome = INT_PARA_NOTAS[tonica_int]
+        
+        # Loop 2: Testa todas as escalas (Maior, Menor, etc.)
+        for nome_escala, intervalos in ESCALAS.items():
+            
+            # Cria as notas da escala atual (ex: G Maior)
+            # (tonica_int + intervalo) % 12 <-- O '% 12' (módulo) faz a nota "dar a volta"
+            # (ex: A (9) + 4 semitons = 13... 13 % 12 = 1 (C#))
+            # Isso é o "transporte" da escala.
+            notas_da_escala_alvo = {(tonica_int + intervalo) % 12 for intervalo in intervalos}
+            
+            # A MÁGICA ACONTECE AQUI:
+            # 'issubset()' checa se todas as notas do usuário
+            # estão DENTRO da escala que estamos testando.
+            # (Ex: {C, E, G} é um subconjunto de {C, D, E, F, G, A, B}?)
+            if notas_usuario.issubset(notas_da_escala_alvo):
+                # Se sim, é um match!
+                matches_possiveis.append(f"{tonica_nome} {nome_escala}")
+
+    return matches_possiveis
+
+# --- PARTE 2: FUNÇÕES DA INTERFACE (GUI) ---
+
+def analisar_clipboard():
+    """ Pega o que tá no CTRL+C, joga na caixa de texto e analisa. """
+    try:
+        # Pega o conteúdo da área de transferência
+        conteudo = janela_principal.clipboard_get()
+        
+        # Limpa a caixa de texto e insere o conteúdo
+        caixa_texto_entrada.delete("1.0", tk.END)
+        caixa_texto_entrada.insert(tk.END, conteudo)
+        
+        # Chama a função principal de análise
+        rodar_analise(conteudo)
+    except tk.TclError:
+        # Se o clipboard tiver vazio ou com algo estranho (ex: imagem)
+        messagebox.showwarning("Erro", "Área de transferência vazia ou sem texto!")
+
+def analisar_texto_manual():
+    """ 
+    Essa função é o "plano B".
+    Pega o que foi digitado na caixa de texto e analisa.
+    Útil se a DAW do usuário não copiar como texto (ex: FL Studio).
+    """
+    conteudo = caixa_texto_entrada.get("1.0", tk.END)
+    rodar_analise(conteudo)
+
+def rodar_analise(texto):
+    """ Função central que coordena a análise e mostra o resultado na tela. """
+    
+    # 1. Acha as notas no texto
+    notas_indices = encontrar_notas_no_texto(texto)
+    
+    if not notas_indices:
+        label_resultado.config(text="Nenhuma nota identificada no texto.", fg="red")
+        return
+
+    # Mostra quais notas o programa entendeu (pra debug e feedback)
+    nomes_detectados = [INT_PARA_NOTAS[i] for i in sorted(notas_indices)]
+    label_notas_detectadas.config(text=f"Notas detectadas: {', '.join(nomes_detectados)}")
+
+    # 2. Identifica a escala
+    matches = identificar_escala(notas_indices)
+    
+    if matches:
+        # Formata a lista de resultados para mostrar na tela
+        # Limitei a 5 pra não poluir (ex: C, E, G está em muitas escalas)
+        texto_resultado = "Escalas Prováveis:\n" + "\n".join(matches[:5])
+        if len(matches) > 5:
+            texto_resultado += "\n... (e mais)"
+        label_resultado.config(text=texto_resultado, fg="green")
+    else:
+        # Isso acontece se as notas não batem com NENHUMA escala
+        # (ex: notas cromáticas C, C#, D, D#)
+        label_resultado.config(text="Nenhuma escala padrão encontrada \nque contenha exatamente essas notas.", fg="orange")
+
+# --- PARTE 3: INTERFACE GRÁFICA (GUI com Tkinter) ---
+# Aqui é onde a "cara" do programa é montada.
+
+# Configuração da Janela Principal
+janela_principal = tk.Tk()
+janela_principal.title("ScaleFinder - Projeto Integrador")
+janela_principal.geometry("500x520") # Dei uma leve aumentada na altura
+janela_principal.configure(bg="#2c3e50") # Cor de fundo (achei essa bonita)
+
+# Título
+label_titulo = tk.Label(janela_principal, text="ScaleFinder", font=("Arial", 24, "bold"), bg="#2c3e50", fg="white")
+label_titulo.pack(pady=20) # 'pack' é o jeito mais fácil de por as coisas na tela
+
+# Instruções
+label_instr = tk.Label(janela_principal, text="1. Copie as notas na sua DAW (CTRL+C)\n2. Clique em 'Analisar Clipboard'", bg="#2c3e50", fg="#ecf0f1")
+label_instr.pack()
+
+# Botão Principal (Clipboard)
+btn_clipboard = tk.Button(janela_principal, text="Analisar Clipboard (CTRL+V)", command=analisar_clipboard, 
+                          font=("Arial", 12), bg="#27ae60", fg="white", height=2, width=25)
+btn_clipboard.pack(pady=20)
+
+# --- Área para entrada manual (plano B) ---
+label_manual = tk.Label(janela_principal, text="Ou digite/cole o texto aqui (ex: C D E):", bg="#2c3e50", fg="white")
+label_manual.pack()
+
+# Caixa de texto (onde o texto do clipboard aparece, ou onde digita)
+caixa_texto_entrada = tk.Text(janela_principal, height=5, width=50, bg="#ecf0f1")
+caixa_texto_entrada.pack(pady=5)
+
+# Botão de análise manual
+btn_manual = tk.Button(janela_principal, text="Analisar Texto Acima", command=analisar_texto_manual)
+btn_manual.pack(pady=5)
+
+# --- Área de Resultados ---
+
+# Label para mostrar as notas que o programa achou
+label_notas_detectadas = tk.Label(janela_principal, text="Notas detectadas: -", font=("Arial", 10), bg="#2c3e50", fg="#bdc3c7")
+label_notas_detectadas.pack(pady=10)
+
+# Label principal para mostrar o resultado da escala
+label_resultado = tk.Label(janela_principal, text="Aguardando análise...", font=("Arial", 14, "bold"), bg="#2c3e50", fg="#f39c12", justify="center")
+label_resultado.pack(pady=10)
+
+# --- Loop Principal ---
+# Isso faz a janela ficar aberta esperando o usuário fazer algo
+# (clicar num botão, digitar, etc.)
+janela_principal.mainloop()
+
+# Fim do script.
